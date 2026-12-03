@@ -19,13 +19,19 @@ Deno.serve(async (request) => {
     const admin = createClient(url, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, {
       auth: { persistSession: false },
     });
+    async function invitation(email: string) {
+      const { data, error } = await admin.auth.admin.generateLink({ type: 'invite', email, options: { redirectTo: expectedOrigin } });
+      if (error) return reply({ error: error.message }, 400);
+      const link = new URL(expectedOrigin);
+      link.searchParams.set('token_hash', data.properties.hashed_token);
+      link.searchParams.set('type', 'invite');
+      return reply({ link: link.href });
+    }
     const body = await request.json();
     if (!origin && typeof body.bootstrap === 'string') {
       const { data: email, error } = await admin.rpc('dashboard_consume_invitation', { token_value: body.bootstrap });
       if (error || !email) return reply({ error: 'Invitación inicial inválida.' }, 403);
-      const invited = await admin.auth.admin.inviteUserByEmail(email, { redirectTo: expectedOrigin });
-      if (invited.error) return reply({ error: invited.error.message }, 502);
-      return reply({ sent: true });
+      return await invitation(email);
     }
     const authorization = request.headers.get('Authorization');
     if (!authorization) return reply({ error: 'Inicia sesión.' }, 401);
@@ -43,12 +49,7 @@ Deno.serve(async (request) => {
     if (memberError || !members?.some((member: { email: string; active: boolean }) => member.email === email && member.active)) {
       return reply({ error: 'Activa el acceso antes de generar la invitación.' }, 400);
     }
-    const { data, error } = await admin.auth.admin.generateLink({ type: 'invite', email, options: { redirectTo: expectedOrigin } });
-    if (error) return reply({ error: error.message }, 400);
-    const link = new URL(expectedOrigin);
-    link.searchParams.set('token_hash', data.properties.hashed_token);
-    link.searchParams.set('type', 'invite');
-    return reply({ link: link.href });
+    return await invitation(email);
   } catch {
     return reply({ error: 'No se pudo generar la invitación.' }, 500);
   }
