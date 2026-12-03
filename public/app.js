@@ -114,6 +114,9 @@ function showLogin(message = '') {
   byId('login').hidden = false;
   byId('password').hidden = true;
   content.replaceChildren();
+  rebuildFilters();
+  render();
+  updateNarrative();
   accessStatus.textContent = message;
 }
 
@@ -422,17 +425,26 @@ const catalogs = {
   subcategories: ['Subcategorías', [['category','Categoría'],['name','Nombre']]],
   products: ['Productos', [['subcategory_id','Subcategoría'],['name','Nombre']]],
 };
+async function getCatalog(kind) {
+  const results = [];
+  for (let page_start = 0; ; page_start += 500) {
+    const page = await rpc('catalogs', { kind, page_start });
+    results.push(...page);
+    if (page.length < 500) return results;
+  }
+}
+
 async function showCatalog(kind = 'customers') {
   const [label, columns] = catalogs[kind];
   const refs = { segment: 'segments', region: 'regions', category: 'categories', subcategory_id: 'subcategories' };
   const parentOptions = {};
   for (const [key] of columns) {
     if (!refs[key]) continue;
-    const values = await rpc('catalogs', { kind: refs[key] });
+    const values = await getCatalog(refs[key]);
     parentOptions[key] = [['', 'Selecciona'], ...values.map((value) => [value.id ?? value.name,
       value.category ? `${value.category} · ${value.name}` : value.name])];
   }
-  const entries = await rpc('catalogs', { kind });
+  const entries = await getCatalog(kind);
   const selector = element('select');
   selector.setAttribute('aria-label', 'Catálogo');
   for (const [key, [name]] of Object.entries(catalogs)) {
@@ -474,15 +486,22 @@ async function showCatalog(kind = 'customers') {
   display();
 }
 
-async function showAudit() {
-  const entries = await rpc('audit');
-  content.replaceChildren(element('h3', 'Últimos 100 cambios'));
+async function showAudit(beforeId = null) {
+  const entries = await rpc('audit', { before_id: beforeId });
+  if (beforeId === null) content.replaceChildren(element('h3', 'Historial de cambios'));
   for (const event of entries) {
     const item = element('details');
     const date = new Intl.DateTimeFormat('es-CO', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(event.event_at));
     item.append(element('summary', `${date} · ${event.actor_email || 'Migración o servicio'} · ${event.entity} · ${event.operation}`));
     item.append(element('pre', JSON.stringify({ anterior: event.before_value, posterior: event.after_value }, null, 2)));
     content.append(item);
+  }
+  if (entries.length === 100) {
+    const more = action('Ver cambios anteriores', async () => {
+      await showAudit(entries.at(-1).id);
+      more.remove();
+    });
+    content.append(more);
   }
 }
 
